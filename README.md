@@ -1,99 +1,68 @@
-# 自动分拣系统（Automated Sorting System）
+# STM32 与 K230 水果自动分拣系统
 
-> **基于** STM32F103C8T6 的嵌入式自动分拣示例工程
->
-> **更新时间**：2025-10-26
-> **作者**：sleet
+K230 识别传送带上的苹果、草莓和西瓜。STM32F103C8T6 结合目标位置和触摸屏上选定的类别，控制传送带与机械臂，并把分拣计数送回屏幕。
 
----
+[视觉脚本](K230/demo-camera.py) · [串口解析](K230_uart_dma/K230_uart_dma.c) · [分拣主循环](user_main/user_main.c) · [硬件设计](PCB/)
 
-# 项目简介
+<p align="center">
+  <img src="DWIN_Project/PSD/model.jpg" width="460" alt="传送带、摄像头、机械臂及 DWIN 触摸屏组成的分拣装置">
+</p>
 
-本工程主要功能：
+## 从识别到抓取
 
-* 机械臂控制（使用 PCA9685 驱动舵机）
-* 传送带驱动（L298N 驱动直流电机）
-* 视觉模块（K230）的串口数据解析（DMA + 空闲接收）
-* DWIN 触摸屏通信与显示控制
-* 串口重定向（Retarget）以便通过 `printf` 输出调试信息
+1. **识别水果**　[K230 脚本](K230/demo-camera.py) 从 `/sdcard/yolo11m_det_640.kmodel` 读取模型。请将[模型文件](K230/yolo11m_det_640.kmodel)放到 K230 的 SD 卡根目录。STM32 固件不包含模型。
+2. **判断位置**　STM32 通过 USART2 接收检测框，计算中心点。当前分拣区域是 `300 < x < 475`、`0 < y < 480`，边界由 [K230_uart_dma.c](K230_uart_dma/K230_uart_dma.c) 中的 `TARGET_AREA_*` 定义。
+3. **执行分拣**　系统启动后，只有选中的水果进入分拣区域时，[`run()`](user_main/user_main.c) 才会计数、停下传送带并调用 `bot_arm_Action_group()`。
 
-# 模型实物图
+## 串口通信
 
-<div align="center">
-  <img src="DWIN_Project/PSD/model.jpg" width="60%">
-</div>
+| 接口 | 设备 | 数据 |
+| --- | --- | --- |
+| USART1 | 调试终端 | [`printf` 重定向](uart/driver_uart.c) |
+| USART2 | K230，115200 波特 | 目标数量、检测框、类别和置信度 |
+| USART3 | DWIN 触摸屏 | [控制指令与显示数据](DWIN_uart/DWIN_uart.c) |
 
-# DWIN界面展示
+K230 通过串口逐行发送检测结果。下例表示识别到一个苹果，置信度为 0.95。
 
-| 主页界面 | 数据界面 | 设置界面 |
-|:---:|:---:|:---:|
-| ![主页界面](DWIN_Project/PSD/home.png) | ![数据界面](DWIN_Project/PSD/data.png) | ![设置界面](DWIN_Project/PSD/set.png) |
-| 系统主操作界面 | 实时数据显示界面 | 参数配置界面 |
+```text
+D:1;B:330,120,60,80;C:0;S:0.9500;
+```
 
-# PCB与原理图设计展示
+`D` 是目标数。每个目标的 `B` 依次表示 x、y、宽、高，`C` 表示类别（0 苹果、1 草莓、2 西瓜），`S` 表示置信度。没有检测到目标时，脚本不发送数据。
 
-<div align="center">
+## 触摸屏与电路板
 
-| 设计视图 |                      预览图                      | 说明 |
-|:--------:|:---------------------------------------------:|:-----|
-| **PCB 3D视图** |    <img src="PCB/3D_PCB.png" width="400">     | 系统主控板3D渲染效果图 |
-| **原理图设计** | <img src="PCB/SCH_Schematic.png" width="400"> | 完整电路原理图设计 |
+| 主界面 | 实时数据 | 参数设置 |
+| --- | --- | --- |
+| ![主界面](DWIN_Project/PSD/home.png) | ![实时数据](DWIN_Project/PSD/data.png) | ![参数设置](DWIN_Project/PSD/set.png) |
 
-</div>
+| 主控板 3D 视图 | 原理图 |
+| --- | --- |
+| [![主控板](PCB/3D_PCB.png)](PCB/3D_PCB.png) | [![原理图](PCB/SCH_Schematic.png)](PCB/SCH_Schematic.png) |
 
+## 工程目录
 
-## 主要特性
+| 模块 | 文件与用途 |
+| --- | --- |
+| 主控 | [Core](Core/) 与 [Drivers](Drivers/) 包含 CubeMX 初始化代码、HAL 和 CMSIS |
+| 视觉 | [K230](K230/) 包含脚本、模型和数据集，[K230_uart_dma](K230_uart_dma/) 负责串口 DMA 接收与解析 |
+| 执行机构 | [bot_arm](bot_arm/) 编排动作，[PCA9685](PCA9685/) 通过 I²C 驱动舵机，[l298n](l298n/) 控制传送带 |
+| 人机交互 | [DWIN_Project](DWIN_Project/) 是屏幕工程，[DWIN_uart](DWIN_uart/) 处理通信 |
+| 电路 | [PCB](PCB/) 包含立创 EDA 专业版工程和原理图 |
 
-* ✅ 使用 HAL 库 + CubeMX 自动生成初始化代码
-* ✅ DMA + UART 空闲中断用于高效接收视觉模块与触摸屏数据
-* ✅ 设备抽象层（易于替换硬件或移植）
-* ✅ 明确的目录结构，便于扩展与维护
+## 构建固件
 
-# 目录结构
+需要 CMake 4.0 或更高版本，以及 Arm GNU 工具链（`arm-none-eabi-gcc`、`g++` 和 `objcopy` 的交叉编译版本）。在仓库根目录运行以下命令。
 
-| 目录 | 功能说明 |
-|------|----------|
-| `Core/` | MCU初始化、时钟、中断与外设（CubeMX生成） |
-| `Drivers/` | HAL与CMSIS驱动 |
-| `bot_arm/` | 机械臂控制抽象（上层动作序列） |
-| `PCA9685/` | PCA9685 I²C舵机驱动 |
-| `l298n/` | L298N电机驱动与传送带封装 |
-| `K230_uart_dma/` | K230数据解析（DMA接收 + 空闲中断） |
-| `DWIN_uart/` | DWIN触摸屏命令解析与显示控制 |
-| `uart/` | 串口重定向（Retarget）实现 |
-| `user_main/` | 业务逻辑入口（分拣流程控制） |
-| `PCB/` | PCB设计文件（立创EDA专业版） |
-| `DWIN_Project/` | DWIN触摸屏项目文件 |
-| `K230/` | K230 YOLO模型与示例 |
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+```
 
-# 硬件连接
+单配置生成器会在 `build/` 下生成 `Automated_Sorting_System.elf`、`Automated_Sorting_System.hex` 和 `Automated_Sorting_System.bin`。外设配置见 [Automated_Sorting_System.ioc](Automated_Sorting_System.ioc)，构建规则见 [CMakeLists.txt](CMakeLists.txt)。
 
-> **说明**：请根据你自己的硬件实际连接调整 `gpio`、`tim`、`i2c`、`uart` 的配置。
+> **跨平台构建**　仓库中的文件名以大写 `K230` 开头，CMake 和部分 `#include` 使用小写 `k230`。在区分大小写的文件系统上，请先统一源文件和头文件引用的大小写。
 
-* MCU：STM32F103C8T6
-* 舵机驱动：PCA9685（I2C）
-* 电机驱动：L298N（IN1/IN2 + PWM）
-* 视觉模块：K230（UART，USART2）
-* 触摸屏：DWIN（UART，USART3）
+可使用 CLion 打开 CMake 工程，调试器可选 DAP-Link 或 ST-Link。接线时请核对实际硬件与 CubeMX 中的 GPIO、定时器、I²C 和串口配置。
 
-## 开发环境
-
-* **编译工具**：GNU Arm Embedded Toolchain (arm-none-eabi-gcc)
-* **构建系统**：CMake
-* **开发IDE**：CLion (推荐)
-* **烧录工具**：DAP-Link / ST-Link
-
-# 串口与调试
-
-* `USART1`：默认用于 `printf`（Retarget 已重定向到 `huart1`）
-* `USART2`：K230（DMA + UART 空闲接收）
-* `USART3`：DWIN（DMA + UART 空闲接收）
-
-# 开发与贡献
-
-* 欢迎提交 Issue 和 Pull Request
-
----
-
-
-**自动分拣系统** - 让嵌入式开发更简单高效
+作者 [sleet](https://github.com/SleetGit) · 欢迎提交 Issue 或 Pull Request。
